@@ -358,6 +358,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           return entry.track_id as string;
         });
 
+      if (
+        typeof row.track_id === "string" &&
+        row.track_id.startsWith("yt_") &&
+        !TRACK_MAP[row.track_id]
+      ) {
+        const videoId = row.track_id.slice(3);
+        if (videoId) rememberTrack(trackFromVideoId(videoId));
+      }
+
       next[row.id] = {
         id: row.id,
         name: row.name,

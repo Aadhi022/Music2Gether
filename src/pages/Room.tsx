@@ -316,20 +316,27 @@ export default function RoomPage() {
   }, [audioBlocked, member]);
 
   // Create one YouTube iframe player per video and keep it in step with the room.
+  // The IFrame API replaces its target node with an iframe, so we give it a
+  // node React does not manage. Otherwise React tries to remove the old div
+  // and the whole page can crash to a white screen.
   useEffect(() => {
     if (!isYouTube) return;
     let cancelled = false;
+    let host: HTMLDivElement | null = null;
     setYoutubeError("");
     setYoutubeBlocked(false);
     loadYouTubeApi()
       .then((YT) => {
         if (cancelled || !youtubeContainerRef.current) return;
+        host = youtubeContainerRef.current;
         try {
           youtubePlayerRef.current?.destroy();
         } catch {
           /* ignore */
         }
-        youtubePlayerRef.current = new YT.Player(youtubeContainerRef.current, {
+        const target = document.createElement("div");
+        host.appendChild(target);
+        youtubePlayerRef.current = new YT.Player(target, {
           videoId: youtubeId,
           playerVars: {
             playsinline: 1,
@@ -373,6 +380,7 @@ export default function RoomPage() {
         /* ignore */
       }
       youtubePlayerRef.current = null;
+      if (host?.isConnected) host.replaceChildren();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [youtubeId, isYouTube]);
