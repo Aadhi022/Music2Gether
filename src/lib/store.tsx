@@ -10,8 +10,6 @@ import {
 } from "react";
 import {
   AVATAR_EMOJIS,
-  DEMO_ACCOUNT,
-  SEED_USERNAMES,
   TRACKS,
   TRACK_MAP,
   createSeedRooms
@@ -30,11 +28,11 @@ import type {
 import {
   colorFromName,
   readJSON,
-  removeStored,
   shuffleArray,
   uid,
   writeJSON
 } from "./utils";
+import { supabase } from "./supabase";
 
 const K = {
   rooms: "m2g.rooms.v2",
@@ -45,8 +43,6 @@ const K = {
 };
 
 const EMPTY_LIBRARY: Library = { liked: [], playlists: [] };
-
-type StoredAccount = { email: string; password: string; user: User };
 
 type CreateRoomInput = {
   name: string;
@@ -59,6 +55,7 @@ type JoinResult = { ok: boolean; error?: string };
 
 type StoreValue = {
   account: User | null;
+  authLoading: boolean;
   tabId: string;
   library: Library;
   toggleLike: (trackId: string) => boolean;
@@ -84,14 +81,14 @@ type StoreValue = {
   togglePlay: (roomId: string) => void;
   seek: (roomId: string, seconds: number) => void;
   isMemberOf: (roomId: string) => boolean;
-  signIn: (email: string, password: string) => JoinResult;
+  signIn: (email: string, password: string) => Promise<JoinResult>;
   signUp: (input: {
     name: string;
     username: string;
     email: string;
     password: string;
-  }) => JoinResult;
-  googleSignIn: () => void;
+  }) => Promise<JoinResult>;
+  googleSignIn: (redirectTo?: string) => Promise<JoinResult>;
   signOut: () => void;
   toasts: Toast[];
   pushToast: (title: string, message?: string, tone?: ToastTone) => void;
@@ -99,27 +96,6 @@ type StoreValue = {
 };
 
 const StoreContext = createContext<StoreValue | null>(null);
-
-function seedAccounts(): StoredAccount[] {
-  const existing = readJSON<StoredAccount[]>(K.accounts, []);
-  if (existing.some((entry) => entry.email === DEMO_ACCOUNT.email)) return existing;
-  const demo: StoredAccount = {
-    email: DEMO_ACCOUNT.email,
-    password: DEMO_ACCOUNT.password,
-    user: {
-      id: "u_ava",
-      name: DEMO_ACCOUNT.name,
-      username: DEMO_ACCOUNT.username,
-      email: DEMO_ACCOUNT.email,
-      emoji: DEMO_ACCOUNT.emoji,
-      color: colorFromName(DEMO_ACCOUNT.username),
-      joinedAt: Date.now() - 40 * 24 * 3_600_000
-    }
-  };
-  const next = [...existing, demo];
-  writeJSON(K.accounts, next);
-  return next;
-}
 
 function defaultLibraryFor(userId: string): Library {
   if (userId !== "u_ava") return { ...EMPTY_LIBRARY };
@@ -153,6 +129,37 @@ export function slugify(value: string): string {
   return base || "room";
 }
 
+type AuthUser = {
+  id: string;
+  email?: string;
+  created_at?: string;
+  user_metadata?: Record<string, unknown>;
+};
+
+async function profileToUser(authUser: AuthUser): Promise<User> {
+  const { data } = await supabase
+    .from("profiles")
+    .select("username, display_name, emoji, color, created_at")
+    .eq("id", authUser.id)
+    .maybeSingle();
+
+  const meta = authUser.user_metadata ?? {};
+  const fallback = (authUser.email ?? "listener").split("@")[0];
+  return {
+    id: authUser.id,
+    name:
+      data?.display_name ??
+      (typeof meta.full_name === "string" ? meta.full_name : fallback),
+    username:
+      data?.username ??
+      (typeof meta.username === "string" ? meta.username : fallback),
+    email: authUser.email ?? "",
+    emoji: data?.emoji ?? "🎧",
+    color: data?.color ?? colorFromName(authUser.id),
+    joinedAt: data?.created_at ? Date.parse(data.created_at) : Date.now()
+  };
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
   const tabId = useMemo(() => {
     const existing = readJSON<string>(K.tab, "");
@@ -162,15 +169,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return created;
   }, []);
 
-  const [account, setAccount] = useState<User | null>(() => {
-    seedAccounts();
-    return readJSON<User | null>(K.account, null);
-  });
+  const [account, setAccount] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
 
-  const [library, setLibrary] = useState<Library>(() => {
-    const stored = account ? readJSON<Library | null>(K.lib(account.id), null) : null;
-    return stored ?? (account ? defaultLibraryFor(account.id) : { ...EMPTY_LIBRARY });
-  });
+  const [library, setLibrary] = useState<Library>({ ...EMPTY_LIBRARY });
 
   const [rooms, setRooms] = useState<Record<string, Room>>(() => {
     const stored = readJSON<Record<string, Room> | null>(K.rooms, null);
@@ -196,6 +198,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     accountRef.current = account;
   }, [account]);
+
+  // Supabase is the source of truth for accounts.
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      const authUser = data.session?.user;
+      if (!authUser) {
+        setAccount(null);
+        setAuthLoading(false);
+        return;
+      }
+      profileToUser(authUser).then((user) => {
+        if (active) setAccount(user);
+        if (active) setAuthLoading(false);
+      });
+    });
+
+    const { data: auth } = supabase.auth.onAuthStateChange((_event, session) => {
+      const authUser = session?.user;
+      if (!authUser) {
+        setAccount(null);
+        setAuthLoading(false);
+        return;
+      }
+      profileToUser(authUser).then((user) => {
+        setAccount(user);
+        setAuthLoading(false);
+      });
+    });
+
+    return () => {
+      active = false;
+      auth.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    const stored = account
+      ? readJSON<Library | null>(K.lib(account.id), null)
+      : null;
+    setLibrary(stored ?? { ...EMPTY_LIBRARY });
+  }, [account?.id]);
 
   const pushToast = useCallback(
     (title: string, message?: string, tone: ToastTone = "info") => {
@@ -283,38 +328,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [persistRooms, tabId]);
 
-  const adoptAccount = useCallback((user: User) => {
-    const nextLibrary =
-      readJSON<Library | null>(K.lib(user.id), null) ?? defaultLibraryFor(user.id);
-    writeJSON(K.lib(user.id), nextLibrary);
-    setLibrary(nextLibrary);
-    setAccount(user);
-    writeJSON(K.account, user, "local");
-  }, []);
-
   const signIn = useCallback(
-    (email: string, password: string): JoinResult => {
-      const normalized = email.trim().toLowerCase();
-      const accounts = seedAccounts();
-      const found = accounts.find(
-        (entry) => entry.email.toLowerCase() === normalized
-      );
-      if (!found || found.password !== password) {
-        return { ok: false, error: "Invalid email or password" };
+    async (email: string, password: string): Promise<JoinResult> => {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password
+      });
+      if (error) {
+        const message = error.message.toLowerCase();
+        if (message.includes("invalid") || message.includes("not confirmed")) {
+          return { ok: false, error: "Invalid email or password" };
+        }
+        return { ok: false, error: error.message };
       }
-      adoptAccount(found.user);
       return { ok: true };
     },
-    [adoptAccount]
+    []
   );
 
   const signUp = useCallback(
-    (input: {
+    async (input: {
       name: string;
       username: string;
       email: string;
       password: string;
-    }): JoinResult => {
+    }): Promise<JoinResult> => {
       const name = input.name.trim();
       const username = input.username.trim().toLowerCase();
       const email = input.email.trim().toLowerCase();
@@ -326,51 +364,58 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             "Username must be 4-20 characters using letters, numbers, and underscores."
         };
       }
-      const accounts = seedAccounts();
-      if (
-        SEED_USERNAMES.includes(username) ||
-        accounts.some((entry) => entry.user.username === username)
-      ) {
+
+      const { data: taken } = await supabase
+        .from("profiles")
+        .select("id")
+        .eq("username", username)
+        .maybeSingle();
+      if (taken) {
         return {
           ok: false,
           error: "This username is already taken, Please try another one."
         };
       }
-      if (accounts.some((entry) => entry.email.toLowerCase() === email)) {
+
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password: input.password,
+        options: { data: { full_name: name, username } }
+      });
+      if (error) {
+        if (error.message.toLowerCase().includes("registered")) {
+          return {
+            ok: false,
+            error: "An account with that email already exists."
+          };
+        }
+        return { ok: false, error: error.message };
+      }
+      if (!data.session) {
         return {
           ok: false,
-          error: "An account with that email already exists."
+          error: "Check your email to confirm your account, then sign in."
         };
       }
-      const user: User = {
-        id: uid("u"),
-        name,
-        username,
-        email,
-        emoji: AVATAR_EMOJIS[Math.floor(Math.random() * AVATAR_EMOJIS.length)],
-        color: colorFromName(username),
-        joinedAt: Date.now()
-      };
-      writeJSON(K.accounts, [
-        ...accounts,
-        { email, password: input.password, user }
-      ]);
-      adoptAccount(user);
       return { ok: true };
     },
-    [adoptAccount]
+    []
   );
 
-  const googleSignIn = useCallback(() => {
-    const accounts = seedAccounts();
-    const demo = accounts.find(
-      (entry) => entry.email === DEMO_ACCOUNT.email
-    );
-    if (demo) adoptAccount(demo.user);
-  }, [adoptAccount]);
+  const googleSignIn = useCallback(
+    async (redirectTo = "/home"): Promise<JoinResult> => {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: `${window.location.origin}${redirectTo}` }
+      });
+      if (error) return { ok: false, error: error.message };
+      return { ok: true };
+    },
+    []
+  );
 
   const signOut = useCallback(() => {
-    removeStored(K.account);
+    void supabase.auth.signOut();
     setAccount(null);
     setLibrary({ ...EMPTY_LIBRARY });
   }, []);
@@ -718,6 +763,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value: StoreValue = {
     account,
+    authLoading,
     tabId,
     library,
     toggleLike,

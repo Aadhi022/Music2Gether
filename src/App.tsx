@@ -10,8 +10,9 @@ import Legal from "./pages/Legal";
 import NotFound from "./pages/NotFound";
 
 function RequireAuth({ children }: { children: ReactNode }) {
-  const { account } = useStore();
+  const { account, authLoading } = useStore();
   const location = useLocation();
+  if (authLoading) return null;
   if (!account) {
     if (location.pathname.startsWith("/room/")) {
       const roomId = location.pathname.slice("/room/".length);

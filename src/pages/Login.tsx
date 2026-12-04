@@ -50,7 +50,7 @@ export default function Login() {
     setStep(2);
   };
 
-  const finishSignup = (event: FormEvent) => {
+  const finishSignup = async (event: FormEvent) => {
     event.preventDefault();
     if (!name.trim()) {
       setError("Please enter your name.");
@@ -62,23 +62,16 @@ export default function Login() {
     }
     setBusy(true);
     setError("");
-    window.setTimeout(() => {
-      const result = signUp({
-        name,
-        username,
-        email,
-        password
-      });
-      setBusy(false);
-      if (!result.ok) {
-        setError(result.error ?? "Could not create your account.");
-        return;
-      }
-      navigate(destination, { replace: true });
-    }, 350);
+    const result = await signUp({ name, username, email, password });
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error ?? "Could not create your account.");
+      return;
+    }
+    navigate(destination, { replace: true });
   };
 
-  const submitSignin = (event: FormEvent) => {
+  const submitSignin = async (event: FormEvent) => {
     event.preventDefault();
     if (!EMAIL_RE.test(email.trim())) {
       setError("Please enter a valid email.");
@@ -90,20 +83,23 @@ export default function Login() {
     }
     setBusy(true);
     setError("");
-    window.setTimeout(() => {
-      const result = signIn(email, password);
-      setBusy(false);
-      if (!result.ok) {
-        setError(result.error ?? "Invalid email or password");
-        return;
-      }
-      navigate(destination, { replace: true });
-    }, 350);
+    const result = await signIn(email, password);
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error ?? "Invalid email or password");
+      return;
+    }
+    navigate(destination, { replace: true });
   };
 
-  const continueGoogle = () => {
-    googleSignIn();
-    navigate(destination, { replace: true });
+  const continueGoogle = async () => {
+    setBusy(true);
+    setError("");
+    const result = await googleSignIn(destination);
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error ?? "Could not continue with Google.");
+    }
   };
 
   return (
