@@ -1228,8 +1228,8 @@ export default function RoomPage() {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => {
-                const result = joinRoom(room.id);
+              onClick={async () => {
+                const result = await joinRoom(room.id);
                 if (!result.ok) {
                   pushToast("Could not join", result.error ?? "Try again.", "error");
                   return;
@@ -1258,8 +1258,8 @@ export default function RoomPage() {
             <button
               type="button"
               className="btn btn-danger"
-              onClick={() => {
-                leaveRoom(room.id);
+              onClick={async () => {
+                await leaveRoom(room.id);
                 setLeaveOpen(false);
                 navigate("/home");
               }}

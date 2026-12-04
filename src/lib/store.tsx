@@ -61,8 +61,8 @@ type StoreValue = {
   rooms: Record<string, Room>;
   roomList: Room[];
   createRoom: (input: CreateRoomInput) => { room?: Room; error?: string };
-  joinRoom: (roomId: string) => JoinResult;
-  leaveRoom: (roomId: string) => void;
+  joinRoom: (roomId: string) => Promise<JoinResult>;
+  leaveRoom: (roomId: string) => Promise<void>;
   updateRoom: (roomId: string, patch: RoomPatch) => void;
   sendMessage: (roomId: string, text: string) => void;
   addToQueue: (roomId: string, trackId: string, mode: "next" | "last") => void;
@@ -786,7 +786,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const joinRoom = useCallback(
-    (roomId: string): JoinResult => {
+    async (roomId: string): Promise<JoinResult> => {
       const room = roomsRef.current[roomId];
       if (!room) return { ok: false, error: "That room doesn't exist any more." };
       const user = accountRef.current;
@@ -795,49 +795,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!already && room.members.length >= room.capacity) {
         return { ok: false, error: "This room is full right now." };
       }
-      commitRoom(roomId, (current) => {
-        if (current.members.some((entry) => entry.id === user.id)) {
-          return {
-            ...current,
-            members: current.members.map((entry) =>
-              entry.id === user.id
-                ? {
-                    ...entry,
-                    name: user.name,
-                    username: user.username,
-                    emoji: user.emoji,
-                    color: user.color
-                  }
-                : entry
-            )
-          };
+      if (!already) {
+        const { error } = await supabase.from("room_members").insert({
+          room_id: roomId,
+          user_id: user.id,
+          is_host: false,
+          joined_at: new Date().toISOString()
+        });
+        if (error) {
+          return { ok: false, error: error.message || "Could not join this room." };
         }
-        const me: Member = {
-          id: user.id,
-          name: user.name,
-          username: user.username,
-          emoji: user.emoji,
-          color: user.color,
-          isHost: false,
-          isSelf: true,
-          joinedAt: Date.now()
-        };
-        return { ...current, members: [...current.members, me] };
-      });
+      }
+      await loadRooms();
       return { ok: true };
     },
-    [commitRoom]
+    [loadRooms]
   );
 
   const leaveRoom = useCallback(
-    (roomId: string) => {
+    async (roomId: string): Promise<void> => {
       const user = accountRef.current;
-      commitRoom(roomId, (current) => ({
-        ...current,
-        members: current.members.filter((entry) => entry.id !== user?.id)
-      }));
+      if (!user) return;
+      await supabase
+        .from("room_members")
+        .delete()
+        .eq("room_id", roomId)
+        .eq("user_id", user.id);
+      await loadRooms();
     },
-    [commitRoom]
+    [loadRooms]
   );
 
   const updateRoom = useCallback(
