@@ -176,7 +176,6 @@ export default function RoomPage() {
   const navigate = useNavigate();
   const {
     rooms,
-    tabId,
     account,
     library,
     joinRoom,
@@ -196,7 +195,7 @@ export default function RoomPage() {
   } = useStore();
 
   const room = rooms[roomId];
-  const member = room?.members.find((entry) => entry.id === tabId);
+  const member = room?.members.find((entry) => entry.id === account?.id);
   const isHost = Boolean(room && (member?.isHost || (account && room.hostId === account.id)));
   const canControl = Boolean(room && (!room.adminOnly || isHost));
   const track = room?.trackId ? TRACK_MAP[room.trackId] : null;
@@ -347,7 +346,7 @@ export default function RoomPage() {
                 player.seekTo(Math.min(livePosition(dur), dur || 0), true);
                 if (
                   targetRef.current.playing &&
-                  roomRef.current?.members.some((entry) => entry.id === tabId)
+                  roomRef.current?.members.some((entry) => entry.id === account?.id)
                 ) {
                   player.playVideo();
                 } else {
@@ -1063,7 +1062,7 @@ export default function RoomPage() {
                   <div className="chat-stream" aria-live="polite">
                     {room.messages.length ? (
                       room.messages.map((message) => {
-                        const mine = message.authorId === tabId;
+                        const mine = message.authorId === account?.id;
                         return (
                           <div className={cn("chat-msg", mine && "is-mine")} key={message.id}>
                             <div className="chat-msg__bubble">

@@ -8,12 +8,7 @@ import {
   useState,
   type ReactNode
 } from "react";
-import {
-  AVATAR_EMOJIS,
-  TRACKS,
-  TRACK_MAP,
-  createSeedRooms
-} from "./data";
+import { TRACKS, TRACK_MAP } from "./data";
 import type {
   ChatMessage,
   Library,
@@ -33,6 +28,7 @@ import {
   writeJSON
 } from "./utils";
 import { supabase } from "./supabase";
+import { rememberTrack, trackFromVideoId } from "./youtube";
 
 const K = {
   rooms: "m2g.rooms.v2",
@@ -174,19 +170,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const [library, setLibrary] = useState<Library>({ ...EMPTY_LIBRARY });
 
-  const [rooms, setRooms] = useState<Record<string, Room>>(() => {
-    const stored = readJSON<Record<string, Room> | null>(K.rooms, null);
-    if (stored && Object.keys(stored).length) return stored;
-    const seeded = createSeedRooms();
-    writeJSON(K.rooms, seeded);
-    return seeded;
-  });
+  const [rooms, setRooms] = useState<Record<string, Room>>({});
 
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const roomsRef = useRef(rooms);
   const libraryRef = useRef(library);
   const accountRef = useRef(account);
+  const loadRoomsRef = useRef<() => void>(() => undefined);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
@@ -258,7 +249,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const persistRooms = useCallback((next: Record<string, Room>) => {
-    writeJSON(K.rooms, next);
+    roomsRef.current = next;
+    setRooms(next);
   }, []);
 
   const persistLibrary = useCallback((next: Library) => {
@@ -276,57 +268,265 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [persistLibrary]
   );
 
-  const broadcast = useCallback((message: unknown) => {
-    try {
-      channelRef.current?.postMessage(message);
-    } catch {
-      /* channel closed */
+  type DbRow = Record<string, any>;
+  type ProfileRow = {
+    id: string;
+    username: string | null;
+    display_name: string | null;
+    emoji: string | null;
+    color: string | null;
+  };
+
+  const loadRooms = useCallback(async () => {
+    const { data: roomRows, error } = await supabase
+      .from("rooms")
+      .select("*")
+      .order("created_at", { ascending: false });
+    if (error || !roomRows) return;
+
+    const ids = (roomRows as DbRow[]).map((row) => row.id as string);
+    if (!ids.length) {
+      persistRooms({});
+      return;
     }
+    const [membersRes, messagesRes, queueRes, profilesRes] = await Promise.all([
+      supabase.from("room_members").select("*").in("room_id", ids),
+      supabase
+        .from("messages")
+        .select("*")
+        .in("room_id", ids)
+        .order("created_at", { ascending: true }),
+      supabase
+        .from("queue_items")
+        .select("*")
+        .in("room_id", ids)
+        .order("position", { ascending: true }),
+      supabase.from("profiles").select("id, username, display_name, emoji, color")
+    ]);
+
+    const profiles = new Map<string, ProfileRow>();
+    ((profilesRes.data ?? []) as ProfileRow[]).forEach((profile) => {
+      profiles.set(profile.id, profile);
+    });
+    const memberRows = (membersRes.data ?? []) as DbRow[];
+    const messageRows = (messagesRes.data ?? []) as DbRow[];
+    const queueRows = (queueRes.data ?? []) as DbRow[];
+    const me = accountRef.current?.id;
+
+    const next: Record<string, Room> = {};
+    (roomRows as DbRow[]).forEach((row) => {
+      const host = profiles.get(row.host_id);
+      const members: Member[] = memberRows
+        .filter((entry) => entry.room_id === row.id)
+        .map((entry) => {
+          const profile = profiles.get(entry.user_id);
+          return {
+            id: entry.user_id,
+            name: profile?.display_name ?? entry.user_id,
+            username: profile?.username ?? "listener",
+            emoji: profile?.emoji ?? "🎧",
+            color: profile?.color ?? colorFromName(entry.user_id),
+            isHost: Boolean(entry.is_host),
+            isSelf: entry.user_id === me,
+            joinedAt: Date.parse(entry.joined_at) || Date.now()
+          };
+        });
+      const messages: ChatMessage[] = messageRows
+        .filter((entry) => entry.room_id === row.id)
+        .map((entry) => {
+          const profile = profiles.get(entry.user_id);
+          return {
+            id: entry.id,
+            authorId: entry.user_id,
+            authorName: profile?.display_name ?? entry.user_id,
+            authorEmoji: profile?.emoji ?? "🎧",
+            text: entry.body,
+            at: Date.parse(entry.created_at) || Date.now()
+          };
+        });
+      const queue: string[] = queueRows
+        .filter((entry) => entry.room_id === row.id)
+        .map((entry) => {
+          if (entry.youtube_id) {
+            const track = trackFromVideoId(entry.youtube_id, {
+              title: entry.title,
+              artist: entry.artist
+            });
+            rememberTrack(track);
+            return track.id;
+          }
+          return entry.track_id as string;
+        });
+
+      next[row.id] = {
+        id: row.id,
+        name: row.name,
+        description: row.description ?? "",
+        hostId: row.host_id,
+        hostName: host?.display_name ?? row.host_id,
+        hostUsername: host?.username ?? "listener",
+        genres: row.genres ?? [],
+        capacity: row.capacity ?? 10,
+        createdAt: Date.parse(row.created_at) || Date.now(),
+        updatedAt: Date.parse(row.updated_at) || Date.now(),
+        trackId: row.track_id ?? null,
+        isPlaying: Boolean(row.is_playing),
+        position: row.position ?? 0,
+        playingUpdatedAt: Date.parse(row.playing_updated_at) || Date.now(),
+        queue,
+        messages,
+        members,
+        adminOnly: Boolean(row.admin_only)
+      };
+    });
+    persistRooms(next);
+  }, [persistRooms]);
+
+  const saveRoom = useCallback((room: Room) => {
+    void supabase
+      .from("rooms")
+      .update({
+        name: room.name,
+        description: room.description,
+        genres: room.genres,
+        capacity: room.capacity,
+        track_id: room.trackId,
+        is_playing: room.isPlaying,
+        position: room.position,
+        playing_updated_at: new Date(room.playingUpdatedAt).toISOString(),
+        admin_only: room.adminOnly,
+        updated_at: new Date().toISOString()
+      })
+      .eq("id", room.id);
   }, []);
 
-  const commitRoom = useCallback(
-    (roomId: string, updater: (room: Room) => Room, silent = false) => {
-      setRooms((current) => {
-        const existing = current[roomId];
-        if (!existing) return current;
-        const nextRoom = { ...updater(existing), updatedAt: Date.now() };
-        const next = { ...current, [roomId]: nextRoom };
-        persistRooms(next);
-        if (!silent) broadcast({ type: "room", room: nextRoom, from: tabId });
-        return next;
-      });
+  const saveQueue = useCallback(async (roomId: string, queue: string[]) => {
+    await supabase.from("queue_items").delete().eq("room_id", roomId);
+    if (!queue.length) return;
+    const rows = queue.map((trackId, index) => {
+      const track = TRACK_MAP[trackId];
+      return {
+        room_id: roomId,
+        track_id: trackId,
+        title: track?.title ?? trackId,
+        artist: track?.artist ?? "Unknown",
+        youtube_id: track?.youtubeId ?? null,
+        src: track?.src ?? null,
+        position: index,
+        added_by: accountRef.current?.id ?? null
+      };
+    });
+    const { error } = await supabase.from("queue_items").insert(rows);
+    if (error) console.error("Could not save queue", error);
+  }, []);
+
+  const saveMessages = useCallback(
+    (roomId: string, existing: ChatMessage[], next: ChatMessage[]) => {
+      const known = new Set(existing.map((entry) => entry.id));
+      const added = next.filter((entry) => !known.has(entry.id));
+      if (!added.length) return;
+      void supabase.from("messages").insert(
+        added.map((entry) => ({
+          id: entry.id,
+          room_id: roomId,
+          user_id: entry.authorId,
+          body: entry.text,
+          created_at: new Date(entry.at).toISOString()
+        }))
+      );
     },
-    [broadcast, persistRooms, tabId]
+    []
+  );
+
+  const saveMembers = useCallback(
+    (roomId: string, existing: Member[], next: Member[]) => {
+      const uuid = /^[0-9a-f-]{36}$/i;
+      const known = new Set(existing.map((entry) => entry.id));
+      const current = new Set(next.map((entry) => entry.id));
+      const added = next.filter(
+        (entry) => !known.has(entry.id) && uuid.test(entry.id)
+      );
+      const removed = existing.filter(
+        (entry) => !current.has(entry.id) && uuid.test(entry.id)
+      );
+      if (added.length) {
+        void supabase.from("room_members").insert(
+          added.map((entry) => ({
+            room_id: roomId,
+            user_id: entry.id,
+            is_host: entry.isHost,
+            joined_at: new Date(entry.joinedAt).toISOString()
+          }))
+        );
+      }
+      if (removed.length) {
+        void supabase
+          .from("room_members")
+          .delete()
+          .eq("room_id", roomId)
+          .in(
+            "user_id",
+            removed.map((entry) => entry.id)
+          );
+      }
+    },
+    []
+  );
+
+  const commitRoom = useCallback(
+    (roomId: string, updater: (room: Room) => Room) => {
+      const existing = roomsRef.current[roomId];
+      if (!existing) return;
+      const nextRoom = { ...updater(existing), updatedAt: Date.now() };
+      persistRooms({ ...roomsRef.current, [roomId]: nextRoom });
+      saveRoom(nextRoom);
+      if (nextRoom.queue !== existing.queue) {
+        void saveQueue(roomId, nextRoom.queue);
+      }
+      if (nextRoom.messages !== existing.messages) {
+        saveMessages(roomId, existing.messages, nextRoom.messages);
+      }
+      if (nextRoom.members !== existing.members) {
+        saveMembers(roomId, existing.members, nextRoom.members);
+      }
+    },
+    [persistRooms, saveRoom, saveQueue, saveMessages, saveMembers]
   );
 
   useEffect(() => {
-    if (typeof BroadcastChannel === "undefined") return;
-    const channel = new BroadcastChannel("music2gather");
-    channelRef.current = channel;
-    channel.onmessage = (event: MessageEvent) => {
-      const data = event.data as
-        | { type: "room"; room: Room; from: string }
-        | { type: "rooms"; rooms: Record<string, Room> }
-        | undefined;
-      if (!data || ("from" in data && data.from === tabId)) return;
-      if (data.type === "room") {
-        setRooms((current) => {
-          if (!current[data.room.id]) return current;
-          const next = { ...current, [data.room.id]: data.room };
-          persistRooms(next);
-          return next;
-        });
-      }
-      if (data.type === "rooms") {
-        setRooms(data.rooms);
-        persistRooms(data.rooms);
-      }
-    };
+    loadRoomsRef.current = loadRooms;
+  }, [loadRooms]);
+
+  useEffect(() => {
+    void loadRooms();
+  }, [loadRooms, account?.id]);
+
+  useEffect(() => {
+    const channel = supabase
+      .channel("groic-rooms")
+      .on("postgres_changes", { event: "*", schema: "public", table: "rooms" }, () =>
+        loadRoomsRef.current()
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "room_members" },
+        () => loadRoomsRef.current()
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "messages" },
+        () => loadRoomsRef.current()
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "queue_items" },
+        () => loadRoomsRef.current()
+      )
+      .subscribe();
     return () => {
-      channel.close();
-      channelRef.current = null;
+      void supabase.removeChannel(channel);
     };
-  }, [persistRooms, tabId]);
+  }, []);
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<JoinResult> => {
@@ -484,11 +684,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const isMemberOf = useCallback(
-    (roomId: string) =>
-      Boolean(
-        roomsRef.current[roomId]?.members.some((entry) => entry.id === tabId)
-      ),
-    [tabId]
+    (roomId: string) => {
+      const id = accountRef.current?.id;
+      return Boolean(
+        id && roomsRef.current[roomId]?.members.some((entry) => entry.id === id)
+      );
+    },
+    []
   );
 
   const createRoom = useCallback(
@@ -511,7 +713,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         TRACKS.filter((track) => track.id !== startTrack.id)
       ).slice(0, 3);
       const me: Member = {
-        id: tabId,
+        id: user.id,
         name: user.name,
         username: user.username,
         emoji: user.emoji,
@@ -540,15 +742,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         members: [me],
         adminOnly: false
       };
-      setRooms((current) => {
-        const next = { ...current, [id]: room };
-        persistRooms(next);
-        broadcast({ type: "room", room, from: tabId });
-        return next;
-      });
+      persistRooms({ ...roomsRef.current, [id]: room });
+      void (async () => {
+        const { error } = await supabase.from("rooms").insert({
+          id,
+          name,
+          description,
+          host_id: user.id,
+          genres: input.genres,
+          capacity: input.capacity,
+          track_id: room.trackId,
+          is_playing: room.isPlaying,
+          position: 0,
+          playing_updated_at: new Date(now).toISOString(),
+          admin_only: false,
+          created_at: new Date(now).toISOString(),
+          updated_at: new Date(now).toISOString()
+        });
+        if (error) {
+          console.error("Could not create room", error);
+          return;
+        }
+        await supabase.from("room_members").insert({
+          room_id: id,
+          user_id: user.id,
+          is_host: true,
+          joined_at: new Date(now).toISOString()
+        });
+        await saveQueue(id, room.queue);
+      })();
       return { room };
     },
-    [broadcast, persistRooms, tabId]
+    [persistRooms, saveQueue]
   );
 
   const joinRoom = useCallback(
@@ -557,16 +782,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!room) return { ok: false, error: "That room doesn't exist any more." };
       const user = accountRef.current;
       if (!user) return { ok: false, error: "Please log in first." };
-      const already = room.members.find((entry) => entry.id === tabId);
+      const already = room.members.find((entry) => entry.id === user.id);
       if (!already && room.members.length >= room.capacity) {
         return { ok: false, error: "This room is full right now." };
       }
       commitRoom(roomId, (current) => {
-        if (current.members.some((entry) => entry.id === tabId)) {
+        if (current.members.some((entry) => entry.id === user.id)) {
           return {
             ...current,
             members: current.members.map((entry) =>
-              entry.id === tabId
+              entry.id === user.id
                 ? {
                     ...entry,
                     name: user.name,
@@ -579,7 +804,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           };
         }
         const me: Member = {
-          id: tabId,
+          id: user.id,
           name: user.name,
           username: user.username,
           emoji: user.emoji,
@@ -592,17 +817,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       return { ok: true };
     },
-    [commitRoom, tabId]
+    [commitRoom]
   );
 
   const leaveRoom = useCallback(
     (roomId: string) => {
+      const user = accountRef.current;
       commitRoom(roomId, (current) => ({
         ...current,
-        members: current.members.filter((entry) => entry.id !== tabId)
+        members: current.members.filter((entry) => entry.id !== user?.id)
       }));
     },
-    [commitRoom, tabId]
+    [commitRoom]
   );
 
   const updateRoom = useCallback(
@@ -619,8 +845,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const user = accountRef.current;
       if (!user) return;
       const message: ChatMessage = {
-        id: uid("msg"),
-        authorId: tabId,
+        id: crypto.randomUUID?.() ?? uid("msg"),
+        authorId: user.id,
         authorName: user.name,
         authorEmoji: user.emoji,
         text: trimmed.slice(0, 400),
@@ -631,7 +857,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         messages: [...current.messages, message].slice(-200)
       }));
     },
-    [commitRoom, tabId]
+    [commitRoom]
   );
 
   const addToQueue = useCallback(
@@ -736,28 +962,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     [commitRoom]
   );
-
-  useEffect(() => {
-    const onPageHide = () => {
-      const currentRooms = roomsRef.current;
-      let changed = false;
-      const next: Record<string, Room> = {};
-      Object.values(currentRooms).forEach((room) => {
-        if (room.members.some((entry) => entry.id === tabId)) {
-          changed = true;
-          next[room.id] = {
-            ...room,
-            members: room.members.filter((entry) => entry.id !== tabId)
-          };
-        } else {
-          next[room.id] = room;
-        }
-      });
-      if (changed) writeJSON(K.rooms, next);
-    };
-    window.addEventListener("pagehide", onPageHide);
-    return () => window.removeEventListener("pagehide", onPageHide);
-  }, [tabId]);
 
   const roomList = useMemo(() => Object.values(rooms), [rooms]);
 
