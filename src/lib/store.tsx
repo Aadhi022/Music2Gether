@@ -178,6 +178,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const libraryRef = useRef(library);
   const accountRef = useRef(account);
   const loadRoomsRef = useRef<() => void>(() => undefined);
+  const playbackChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
@@ -482,12 +483,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     []
   );
 
+  const sendPlayback = useCallback(
+    (room: Room) => {
+      void playbackChannelRef.current?.send({
+        type: "broadcast",
+        event: "playback",
+        payload: {
+          roomId: room.id,
+          trackId: room.trackId,
+          isPlaying: room.isPlaying,
+          position: room.position,
+          playingUpdatedAt: room.playingUpdatedAt,
+          from: tabId
+        }
+      });
+    },
+    [tabId]
+  );
+
   const commitRoom = useCallback(
     (roomId: string, updater: (room: Room) => Room) => {
       const existing = roomsRef.current[roomId];
       if (!existing) return;
       const nextRoom = { ...updater(existing), updatedAt: Date.now() };
       persistRooms({ ...roomsRef.current, [roomId]: nextRoom });
+      if (
+        nextRoom.trackId !== existing.trackId ||
+        nextRoom.isPlaying !== existing.isPlaying ||
+        nextRoom.position !== existing.position ||
+        nextRoom.playingUpdatedAt !== existing.playingUpdatedAt
+      ) {
+        sendPlayback(nextRoom);
+      }
       saveRoom(nextRoom);
       if (nextRoom.queue !== existing.queue) {
         void saveQueue(roomId, nextRoom.queue);
@@ -499,7 +526,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         saveMembers(roomId, existing.members, nextRoom.members);
       }
     },
-    [persistRooms, saveRoom, saveQueue, saveMessages, saveMembers]
+    [persistRooms, saveRoom, saveQueue, saveMessages, saveMembers, sendPlayback]
   );
 
   useEffect(() => {
@@ -536,6 +563,43 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       void supabase.removeChannel(channel);
     };
   }, []);
+
+  // Instant playback events, independent of database change publication.
+  useEffect(() => {
+    const channel = supabase
+      .channel("groic-playback")
+      .on("broadcast", { event: "playback" }, ({ payload }) => {
+        const data = payload as {
+          roomId: string;
+          trackId: string | null;
+          isPlaying: boolean;
+          position: number;
+          playingUpdatedAt: number;
+          from?: string;
+        };
+        if (data.from === tabId) return;
+        const current = roomsRef.current;
+        const existing = current[data.roomId];
+        if (!existing) return;
+        persistRooms({
+          ...current,
+          [data.roomId]: {
+            ...existing,
+            trackId: data.trackId,
+            isPlaying: data.isPlaying,
+            position: data.position,
+            playingUpdatedAt: data.playingUpdatedAt,
+            updatedAt: Date.now()
+          }
+        });
+      })
+      .subscribe();
+    playbackChannelRef.current = channel;
+    return () => {
+      void supabase.removeChannel(channel);
+      playbackChannelRef.current = null;
+    };
+  }, [persistRooms, tabId]);
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<JoinResult> => {
