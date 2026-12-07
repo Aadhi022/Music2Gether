@@ -179,7 +179,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const accountRef = useRef(account);
   const loadRoomsRef = useRef<() => void>(() => undefined);
   const playbackChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
-  const channelRef = useRef<BroadcastChannel | null>(null);
+  const loadSeqRef = useRef(0);
+  const writeChainRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  const enqueueWrite = useCallback((task: () => Promise<unknown>) => {
+    const next = writeChainRef.current.then(task, task);
+    writeChainRef.current = next.catch(() => undefined);
+    return next;
+  }, []);
 
   useEffect(() => {
     roomsRef.current = rooms;
@@ -260,11 +267,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const setLibrarySafe = useCallback(
     (updater: (current: Library) => Library) => {
-      setLibrary((current) => {
-        const next = updater(current);
-        persistLibrary(next);
-        return next;
-      });
+      // Compute from the ref so consecutive calls in one handler see each
+      // other's result (e.g. create playlist, then add the song to it).
+      const next = updater(libraryRef.current);
+      libraryRef.current = next;
+      persistLibrary(next);
+      setLibrary(next);
     },
     [persistLibrary]
   );
@@ -279,15 +287,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   };
 
   const loadRooms = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     const { data: roomRows, error } = await supabase
       .from("rooms")
       .select("*")
       .order("created_at", { ascending: false });
     if (error || !roomRows) return;
+    if (seq !== loadSeqRef.current) return;
 
     const ids = (roomRows as DbRow[]).map((row) => row.id as string);
     if (!ids.length) {
-      persistRooms({});
+      if (seq === loadSeqRef.current) persistRooms({});
       return;
     }
     const [membersRes, messagesRes, queueRes, profilesRes] = await Promise.all([
@@ -304,6 +314,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         .order("position", { ascending: true }),
       supabase.from("profiles").select("id, username, display_name, emoji, color")
     ]);
+    // A slower, older read must never overwrite a newer one.
+    if (seq !== loadSeqRef.current) return;
 
     const profiles = new Map<string, ProfileRow>();
     ((profilesRes.data ?? []) as ProfileRow[]).forEach((profile) => {
@@ -316,6 +328,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
     const next: Record<string, Room> = {};
     (roomRows as DbRow[]).forEach((row) => {
+      const dbWhen = Date.parse(row.playing_updated_at) || 0;
+      const local = roomsRef.current[row.id];
+      // Newest playback timestamp wins. This prevents a DB read that started
+      // before a local change from pulling the room back to the previous song.
+      const keepLocalPlayback = Boolean(local && local.playingUpdatedAt > dbWhen);
       const host = profiles.get(row.host_id);
       const members: Member[] = memberRows
         .filter((entry) => entry.room_id === row.id)
@@ -379,10 +396,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         capacity: row.capacity ?? 10,
         createdAt: Date.parse(row.created_at) || Date.now(),
         updatedAt: Date.parse(row.updated_at) || Date.now(),
-        trackId: row.track_id ?? null,
-        isPlaying: Boolean(row.is_playing),
-        position: row.position ?? 0,
-        playingUpdatedAt: Date.parse(row.playing_updated_at) || Date.now(),
+        trackId: keepLocalPlayback ? local!.trackId : row.track_id ?? null,
+        isPlaying: keepLocalPlayback ? local!.isPlaying : Boolean(row.is_playing),
+        position: keepLocalPlayback ? local!.position : row.position ?? 0,
+        playingUpdatedAt: keepLocalPlayback
+          ? local!.playingUpdatedAt
+          : dbWhen || Date.now(),
         queue,
         messages,
         members,
@@ -392,22 +411,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     persistRooms(next);
   }, [persistRooms]);
 
-  const saveRoom = useCallback((room: Room) => {
-    void supabase
+  // Only playback columns change after a room is created. The guard makes sure
+  // an older local state can never roll the database back to a previous song.
+  const saveRoom = useCallback(async (room: Room) => {
+    const when = new Date(room.playingUpdatedAt).toISOString();
+    const { error } = await supabase
       .from("rooms")
       .update({
-        name: room.name,
-        description: room.description,
-        genres: room.genres,
-        capacity: room.capacity,
         track_id: room.trackId,
         is_playing: room.isPlaying,
         position: room.position,
-        playing_updated_at: new Date(room.playingUpdatedAt).toISOString(),
-        admin_only: room.adminOnly,
+        playing_updated_at: when,
         updated_at: new Date().toISOString()
       })
-      .eq("id", room.id);
+      .eq("id", room.id)
+      .lt("playing_updated_at", when);
+    if (error) console.error("Could not save playback state", error);
   }, []);
 
   const saveQueue = useCallback(async (roomId: string, queue: string[]) => {
@@ -431,11 +450,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const saveMessages = useCallback(
-    (roomId: string, existing: ChatMessage[], next: ChatMessage[]) => {
+    async (roomId: string, existing: ChatMessage[], next: ChatMessage[]) => {
       const known = new Set(existing.map((entry) => entry.id));
       const added = next.filter((entry) => !known.has(entry.id));
       if (!added.length) return;
-      void supabase.from("messages").insert(
+      const { error } = await supabase.from("messages").insert(
         added.map((entry) => ({
           id: entry.id,
           room_id: roomId,
@@ -444,12 +463,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           created_at: new Date(entry.at).toISOString()
         }))
       );
+      if (error) console.error("Could not save messages", error);
     },
     []
   );
 
   const saveMembers = useCallback(
-    (roomId: string, existing: Member[], next: Member[]) => {
+    async (roomId: string, existing: Member[], next: Member[]) => {
       const uuid = /^[0-9a-f-]{36}$/i;
       const known = new Set(existing.map((entry) => entry.id));
       const current = new Set(next.map((entry) => entry.id));
@@ -460,7 +480,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         (entry) => !current.has(entry.id) && uuid.test(entry.id)
       );
       if (added.length) {
-        void supabase.from("room_members").insert(
+        await supabase.from("room_members").insert(
           added.map((entry) => ({
             room_id: roomId,
             user_id: entry.id,
@@ -470,7 +490,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         );
       }
       if (removed.length) {
-        void supabase
+        await supabase
           .from("room_members")
           .delete()
           .eq("room_id", roomId)
@@ -506,27 +526,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const existing = roomsRef.current[roomId];
       if (!existing) return;
       const nextRoom = { ...updater(existing), updatedAt: Date.now() };
-      persistRooms({ ...roomsRef.current, [roomId]: nextRoom });
-      if (
+      const playbackChanged =
         nextRoom.trackId !== existing.trackId ||
         nextRoom.isPlaying !== existing.isPlaying ||
         nextRoom.position !== existing.position ||
-        nextRoom.playingUpdatedAt !== existing.playingUpdatedAt
-      ) {
+        nextRoom.playingUpdatedAt !== existing.playingUpdatedAt;
+      if (playbackChanged) {
+        nextRoom.playingUpdatedAt = Math.max(
+          nextRoom.playingUpdatedAt,
+          existing.playingUpdatedAt + 1
+        );
+      }
+      persistRooms({ ...roomsRef.current, [roomId]: nextRoom });
+      if (playbackChanged) {
         sendPlayback(nextRoom);
       }
-      saveRoom(nextRoom);
-      if (nextRoom.queue !== existing.queue) {
-        void saveQueue(roomId, nextRoom.queue);
-      }
-      if (nextRoom.messages !== existing.messages) {
-        saveMessages(roomId, existing.messages, nextRoom.messages);
-      }
-      if (nextRoom.members !== existing.members) {
-        saveMembers(roomId, existing.members, nextRoom.members);
-      }
+
+      // Persist in order: a queued write can never overtake an older one, so
+      // the delete/insert cycle in saveQueue cannot leave a torn state behind.
+      void enqueueWrite(async () => {
+        await saveRoom(nextRoom);
+        if (nextRoom.queue !== existing.queue) {
+          await saveQueue(roomId, nextRoom.queue);
+        }
+        if (nextRoom.messages !== existing.messages) {
+          await saveMessages(roomId, existing.messages, nextRoom.messages);
+        }
+        if (nextRoom.members !== existing.members) {
+          await saveMembers(roomId, existing.members, nextRoom.members);
+        }
+      });
     },
-    [persistRooms, saveRoom, saveQueue, saveMessages, saveMembers, sendPlayback]
+    [persistRooms, saveRoom, saveQueue, saveMessages, saveMembers, sendPlayback, enqueueWrite]
   );
 
   useEffect(() => {
@@ -581,6 +612,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const current = roomsRef.current;
         const existing = current[data.roomId];
         if (!existing) return;
+        // Out-of-order events from other devices must not restore an old song.
+        if (data.playingUpdatedAt < existing.playingUpdatedAt) return;
         persistRooms({
           ...current,
           [data.roomId]: {
