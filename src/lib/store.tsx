@@ -1174,13 +1174,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const addToQueue = useCallback(
     (roomId: string, trackId: string, mode: "next" | "last") => {
-      commitRoom(roomId, (current) => ({
-        ...current,
-        queue:
+      commitRoom(roomId, (current) => {
+        const queue =
           mode === "next"
             ? [trackId, ...current.queue.filter((id) => id !== trackId)]
-            : [...current.queue.filter((id) => id !== trackId), trackId]
-      }));
+            : [...current.queue.filter((id) => id !== trackId), trackId];
+        const user = accountRef.current;
+        const canControl = !current.adminOnly || current.hostId === user?.id;
+        // In an empty room, adding a song should start the music immediately.
+        if (!current.trackId && canControl) {
+          return {
+            ...current,
+            trackId,
+            queue: current.queue.filter((id) => id !== trackId),
+            isPlaying: true,
+            position: 0,
+            playingUpdatedAt: Date.now()
+          };
+        }
+        return { ...current, queue };
+      });
     },
     [commitRoom]
   );

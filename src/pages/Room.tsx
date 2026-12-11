@@ -49,7 +49,7 @@ function SongOptions({
   track: Track;
   onAddToPlaylist: (track: Track) => void;
 }) {
-  const { addToQueue, toggleLike, isLiked, pushToast } = useStore();
+  const { addToQueue, playTrack, toggleLike, isLiked, pushToast } = useStore();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -79,6 +79,19 @@ function SongOptions({
       </button>
       {open && (
         <div className="song-menu-dropdown" role="menu">
+          <button
+            type="button"
+            className="song-menu-item"
+            role="menuitem"
+            onClick={(event) => {
+              event.stopPropagation();
+              playTrack(roomId, track.id);
+              pushToast("Now playing", track.title, "success");
+              setOpen(false);
+            }}
+          >
+            <Icon name="play" size={15} /> Play Now
+          </button>
           <button
             type="button"
             className="song-menu-item"
@@ -245,6 +258,7 @@ export default function RoomPage() {
   const endHandlerRef = useRef<() => void>(() => undefined);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const floatChatEndRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const previousMessages = useRef(room?.messages.length ?? 0);
   const knownDuration = useTrackDuration(isYouTube ? "" : track?.src ?? "");
   const targetRef = useRef({ position: 0, at: Date.now(), playing: false });
@@ -613,6 +627,16 @@ export default function RoomPage() {
     pushToast(ok ? "Room code copied" : "Copy this code", room.id, ok ? "success" : "info");
   };
 
+  const goToSearch = () => {
+    setTab("search");
+    window.setTimeout(() => {
+      searchRef.current?.focus();
+      document
+        .querySelector(".room-panel")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  };
+
   const handleRemoveMember = async (memberId: string, name: string) => {
     const result = await removeMember(room.id, memberId);
     if (!result.ok) {
@@ -945,7 +969,7 @@ export default function RoomPage() {
                     <button
                       type="button"
                       className="btn btn-light btn-sm"
-                      onClick={() => setTab("search")}
+                      onClick={goToSearch}
                     >
                       Find a song
                     </button>
@@ -1066,6 +1090,7 @@ export default function RoomPage() {
                   <div className="search-inline">
                     <Icon name="search" size={18} />
                     <input
+                      ref={searchRef}
                       type="search"
                       className="input"
                       placeholder="Search for songs..."
@@ -1233,7 +1258,7 @@ export default function RoomPage() {
                     <button
                       type="button"
                       className="btn btn-glass-dark btn-sm"
-                      onClick={() => setTab("search")}
+                      onClick={goToSearch}
                     >
                       <Icon name="plus" size={14} /> Add songs
                     </button>
@@ -1291,7 +1316,7 @@ export default function RoomPage() {
                         <button
                           type="button"
                           className="btn btn-light btn-sm"
-                          onClick={() => setTab("search")}
+                          onClick={goToSearch}
                         >
                           Search for songs
                         </button>
