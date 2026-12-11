@@ -193,12 +193,13 @@ export default function RoomPage() {
     isLiked,
     createPlaylist,
     addToPlaylist,
-    pushToast
+    pushToast,
+    refreshRooms
   } = useStore();
 
   const room = rooms[roomId];
   const member = room?.members.find((entry) => entry.id === account?.id);
-  const isHost = Boolean(room && (member?.isHost || (account && room.hostId === account.id)));
+  const isHost = Boolean(room && account && room.hostId === account.id);
   const canControl = Boolean(room && (!room.adminOnly || isHost));
   const track = room?.trackId ? TRACK_MAP[room.trackId] : null;
   const youtubeId = track?.youtubeId ?? "";
@@ -244,6 +245,12 @@ export default function RoomPage() {
   const previousMessages = useRef(room?.messages.length ?? 0);
   const knownDuration = useTrackDuration(isYouTube ? "" : track?.src ?? "");
   const targetRef = useRef({ position: 0, at: Date.now(), playing: false });
+
+  // Always confirm membership from Supabase when entering a room, so a stale
+  // local state cannot skip the Join dialog or grant host controls.
+  useEffect(() => {
+    void refreshRooms();
+  }, [roomId, account?.id, refreshRooms]);
 
   useEffect(() => {
     if (!room) return;

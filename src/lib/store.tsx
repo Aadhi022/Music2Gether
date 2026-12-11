@@ -79,6 +79,7 @@ type StoreValue = {
   togglePlay: (roomId: string) => void;
   seek: (roomId: string, seconds: number) => void;
   isMemberOf: (roomId: string) => boolean;
+  refreshRooms: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<JoinResult>;
   signUp: (input: {
     name: string;
@@ -1150,6 +1151,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     togglePlay,
     seek,
     isMemberOf,
+    refreshRooms: loadRooms,
     signIn,
     signUp,
     googleSignIn,
