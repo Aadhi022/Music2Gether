@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode
 } from "react";
-import { TRACKS, TRACK_MAP } from "./data";
+import { TRACK_MAP } from "./data";
 import type {
   ChatMessage,
   Library,
@@ -18,12 +18,12 @@ import type {
   RoomPatch,
   Toast,
   ToastTone,
+  Track,
   User
 } from "./types";
 import {
   colorFromName,
   readJSON,
-  shuffleArray,
   uid,
   writeJSON
 } from "./utils";
@@ -182,6 +182,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const accountRef = useRef(account);
   const loadRoomsRef = useRef<() => void>(() => undefined);
   const playbackChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const chatChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const loadSeqRef = useRef(0);
   const writeChainRef = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -237,12 +238,74 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const libraryFromRow = useCallback((row: Record<string, any>): Track => {
+    if (row.youtube_id) {
+      const track = trackFromVideoId(row.youtube_id, {
+        title: row.title,
+        artist: row.artist
+      });
+      rememberTrack(track);
+      return track;
+    }
+    const existing = TRACK_MAP[row.track_id];
+    if (existing) return existing;
+    const fallback: Track = {
+      id: row.track_id,
+      title: row.title ?? row.track_id,
+      artist: row.artist ?? "Unknown",
+      genres: [],
+      mood: "",
+      src: row.src ?? "",
+      cover: { from: "#7c5cff", to: "#22d3ee", glyph: "🎵" }
+    };
+    rememberTrack(fallback);
+    return fallback;
+  }, []);
+
+  const loadLibrary = useCallback(async () => {
+    const user = accountRef.current;
+    if (!user) {
+      libraryRef.current = { ...EMPTY_LIBRARY };
+      setLibrary({ ...EMPTY_LIBRARY });
+      return;
+    }
+    try {
+      localStorage.removeItem(K.lib(user.id));
+    } catch {
+      /* ignore */
+    }
+    const [likesRes, playlistsRes, playlistTracksRes] = await Promise.all([
+      supabase.from("likes").select("*").eq("user_id", user.id),
+      supabase
+        .from("playlists")
+        .select("*")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false }),
+      supabase.from("playlist_tracks").select("*")
+    ]);
+    const likedIds = ((likesRes.data ?? []) as Record<string, any>[]).map((row) => {
+      const track = libraryFromRow(row);
+      return track.id;
+    });
+    const allPlaylistTracks = (playlistTracksRes.data ?? []) as Record<string, any>[];
+    const playlists: Playlist[] = ((playlistsRes.data ?? []) as Record<string, any>[]).map((row) => ({
+      id: row.id,
+      name: row.name,
+      description: row.description ?? "",
+      trackIds: allPlaylistTracks
+        .filter((entry) => entry.playlist_id === row.id)
+        .sort((a, b) => (a.added_at ?? "").localeCompare(b.added_at ?? ""))
+        .map((entry) => libraryFromRow(entry).id),
+      createdAt: Date.parse(row.created_at) || Date.now()
+    }));
+    const next: Library = { liked: likedIds, playlists };
+    libraryRef.current = next;
+    setLibrary(next);
+  }, [libraryFromRow]);
+
   useEffect(() => {
-    const stored = account
-      ? readJSON<Library | null>(K.lib(account.id), null)
-      : null;
-    setLibrary(stored ?? { ...EMPTY_LIBRARY });
-  }, [account?.id]);
+    void loadLibrary();
+  }, [account?.id, loadLibrary]);
 
   const pushToast = useCallback(
     (title: string, message?: string, tone: ToastTone = "info") => {
@@ -264,8 +327,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setRooms(next);
   }, []);
 
-  const persistLibrary = useCallback((next: Library) => {
-    if (accountRef.current) writeJSON(K.lib(accountRef.current.id), next);
+  // Library is stored in Supabase. Clear any old browser-cache copy.
+  const persistLibrary = useCallback((_next: Library) => {
+    const id = accountRef.current?.id;
+    if (!id) return;
+    try {
+      localStorage.removeItem(K.lib(id));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const trackInfo = useCallback((trackId: string) => {
+    const track = TRACK_MAP[trackId];
+    return {
+      track_id: trackId,
+      title: track?.title ?? trackId,
+      artist: track?.artist ?? "Unknown",
+      youtube_id: track?.youtubeId ?? null,
+      src: track?.src ?? null
+    };
   }, []);
 
   const setLibrarySafe = useCallback(
@@ -637,6 +718,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [persistRooms, tabId]);
 
+  // Instant chat over Supabase Realtime (WebSocket-backed broadcast).
+  useEffect(() => {
+    const channel = supabase
+      .channel("music2gether-chat")
+      .on("broadcast", { event: "message" }, ({ payload }) => {
+        const data = payload as ChatMessage & { roomId?: string; from?: string };
+        if (!data?.id || !data.roomId || data.from === tabId) return;
+        const current = roomsRef.current;
+        const room = current[data.roomId];
+        if (!room || room.messages.some((entry) => entry.id === data.id)) return;
+        persistRooms({
+          ...current,
+          [data.roomId]: {
+            ...room,
+            messages: [...room.messages, data].slice(-200)
+          }
+        });
+      })
+      .subscribe();
+    chatChannelRef.current = channel;
+    return () => {
+      void supabase.removeChannel(channel);
+      chatChannelRef.current = null;
+    };
+  }, [persistRooms, tabId]);
+
   const signIn = useCallback(
     async (email: string, password: string): Promise<JoinResult> => {
       const { error } = await supabase.auth.signInWithPassword({
@@ -726,6 +833,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(() => {
     void supabase.auth.signOut();
     setAccount(null);
+    libraryRef.current = { ...EMPTY_LIBRARY };
     setLibrary({ ...EMPTY_LIBRARY });
   }, []);
 
@@ -742,9 +850,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             : [trackId, ...current.liked]
         };
       });
+      const user = accountRef.current;
+      if (user) {
+        void enqueueWrite(async () => {
+          if (likedNow) {
+            const { error } = await supabase.from("likes").insert({
+              user_id: user.id,
+              ...trackInfo(trackId),
+              created_at: new Date().toISOString()
+            });
+            if (error) console.error("Could not save like", error);
+          } else {
+            const { error } = await supabase
+              .from("likes")
+              .delete()
+              .eq("user_id", user.id)
+              .eq("track_id", trackId);
+            if (error) console.error("Could not remove like", error);
+          }
+        });
+      }
       return likedNow;
     },
-    [setLibrarySafe]
+    [setLibrarySafe, enqueueWrite, trackInfo]
   );
 
   const isLiked = useCallback(
@@ -757,7 +885,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const trimmed = name.trim();
       if (!trimmed) return null;
       const playlist: Playlist = {
-        id: uid("pl"),
+        id: crypto.randomUUID?.() ?? uid("pl"),
         name: trimmed,
         description: description.trim(),
         trackIds: [],
@@ -767,9 +895,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         ...current,
         playlists: [playlist, ...current.playlists]
       }));
+      const user = accountRef.current;
+      if (user) {
+        void enqueueWrite(async () => {
+          const { error } = await supabase.from("playlists").insert({
+            id: playlist.id,
+            user_id: user.id,
+            name: playlist.name,
+            description: playlist.description,
+            created_at: new Date(playlist.createdAt).toISOString()
+          });
+          if (error) console.error("Could not create playlist", error);
+        });
+      }
       return playlist;
     },
-    [setLibrarySafe]
+    [setLibrarySafe, enqueueWrite]
   );
 
   const addToPlaylist = useCallback(
@@ -787,9 +928,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           };
         })
       }));
+      if (added) {
+        void enqueueWrite(async () => {
+          const { error } = await supabase.from("playlist_tracks").upsert({
+            playlist_id: id,
+            ...trackInfo(trackId),
+            added_at: new Date().toISOString()
+          });
+          if (error) console.error("Could not add playlist track", error);
+        });
+      }
       return added;
     },
-    [setLibrarySafe]
+    [setLibrarySafe, enqueueWrite, trackInfo]
   );
 
   const isMemberOf = useCallback(
@@ -817,10 +968,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (roomsRef.current[id]) {
         id = `${id}-${Math.random().toString(36).slice(2, 5)}`;
       }
-      const startTrack = shuffleArray(TRACKS)[0];
-      const pool = shuffleArray(
-        TRACKS.filter((track) => track.id !== startTrack.id)
-      ).slice(0, 3);
       const me: Member = {
         id: user.id,
         name: user.name,
@@ -842,11 +989,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         capacity: input.capacity,
         createdAt: now,
         updatedAt: now,
-        trackId: startTrack.id,
-        isPlaying: true,
+        // New rooms start empty — members add the music themselves.
+        trackId: null,
+        isPlaying: false,
         position: 0,
         playingUpdatedAt: now,
-        queue: pool.map((track) => track.id),
+        queue: [],
         messages: [],
         members: [me],
         adminOnly: false
@@ -860,8 +1008,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           host_id: user.id,
           genres: input.genres,
           capacity: input.capacity,
-          track_id: room.trackId,
-          is_playing: room.isPlaying,
+          track_id: null,
+          is_playing: false,
           position: 0,
           playing_updated_at: new Date(now).toISOString(),
           admin_only: false,
@@ -878,11 +1026,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           is_host: true,
           joined_at: new Date(now).toISOString()
         });
-        await saveQueue(id, room.queue);
       })();
       return { room };
     },
-    [persistRooms, saveQueue]
+    [persistRooms]
   );
 
   const joinRoom = useCallback(
@@ -1012,12 +1159,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         text: trimmed.slice(0, 400),
         at: Date.now()
       };
+      void chatChannelRef.current?.send({
+        type: "broadcast",
+        event: "message",
+        payload: { ...message, roomId, from: tabId }
+      });
       commitRoom(roomId, (current) => ({
         ...current,
         messages: [...current.messages, message].slice(-200)
       }));
     },
-    [commitRoom]
+    [commitRoom, tabId]
   );
 
   const addToQueue = useCallback(

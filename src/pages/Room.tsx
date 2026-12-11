@@ -223,6 +223,8 @@ export default function RoomPage() {
   const [youtubeResults, setYoutubeResults] = useState<Track[]>([]);
   const [youtubeLoading, setYoutubeLoading] = useState(false);
   const [manualLink, setManualLink] = useState("");
+  const [floatingChatOpen, setFloatingChatOpen] = useState(false);
+  const [floatingText, setFloatingText] = useState("");
   const [time, setTime] = useState(0);
   const [scrub, setScrub] = useState<number | null>(null);
   const [runtime, setRuntime] = useState(0);
@@ -242,6 +244,7 @@ export default function RoomPage() {
   roomRef.current = room;
   const endHandlerRef = useRef<() => void>(() => undefined);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const floatChatEndRef = useRef<HTMLDivElement>(null);
   const previousMessages = useRef(room?.messages.length ?? 0);
   const knownDuration = useTrackDuration(isYouTube ? "" : track?.src ?? "");
   const targetRef = useRef({ position: 0, at: Date.now(), playing: false });
@@ -453,6 +456,12 @@ export default function RoomPage() {
     }
   }, [tab, room?.messages.length]);
 
+  useEffect(() => {
+    if (floatingChatOpen) {
+      floatChatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [floatingChatOpen, room?.messages.length]);
+
   // Real YouTube search runs when an API key is configured.
   useEffect(() => {
     const query = search.trim();
@@ -590,6 +599,13 @@ export default function RoomPage() {
     if (!chatText.trim()) return;
     sendMessage(room.id, chatText);
     setChatText("");
+  };
+
+  const sendFloating = (event: FormEvent) => {
+    event.preventDefault();
+    if (!floatingText.trim()) return;
+    sendMessage(room.id, floatingText);
+    setFloatingText("");
   };
 
   const copyCode = async () => {
@@ -1581,6 +1597,78 @@ export default function RoomPage() {
           </div>
         )}
       </Modal>
+
+      {member && (
+        <>
+          {!floatingChatOpen && (
+            <button
+              type="button"
+              className="floating-chat-button"
+              onClick={() => {
+                setUnread(0);
+                setFloatingChatOpen(true);
+              }}
+              aria-label="Open chat"
+              title="Open chat"
+            >
+              <Icon name="message" size={20} />
+              {unread > 0 && <span className="floating-chat-badge">{unread}</span>}
+            </button>
+          )}
+          {floatingChatOpen && (
+            <aside className="floating-chat-panel glass" aria-label="Room chat">
+              <div className="floating-chat-head">
+                <strong>Room chat</strong>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setFloatingChatOpen(false)}
+                  aria-label="Close chat"
+                >
+                  <Icon name="close" size={17} />
+                </button>
+              </div>
+              <div className="floating-chat-stream" aria-live="polite">
+                {room.messages.length ? (
+                  room.messages.map((message) => (
+                    <div
+                      className={cn(
+                        "chat-msg",
+                        message.authorId === account?.id && "is-mine"
+                      )}
+                      key={message.id}
+                    >
+                      <div className="chat-msg__bubble">
+                        <span className="chat-msg__meta">
+                          <strong>{message.authorName}</strong>
+                          <span>{timeAgo(message.at)}</span>
+                        </span>
+                        <p>{message.text}</p>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <p className="floating-chat-empty">No messages yet. Say hello!</p>
+                )}
+                <div ref={floatChatEndRef} />
+              </div>
+              <form className="floating-chat-form" onSubmit={sendFloating}>
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="Type a message..."
+                  value={floatingText}
+                  onChange={(event) => setFloatingText(event.target.value)}
+                  aria-label="Chat message"
+                />
+                <button type="submit" className="btn btn-primary btn-sm" aria-label="Send message">
+                  <Icon name="send" size={15} />
+                </button>
+              </form>
+            </aside>
+          )}
+        </>
+      )}
     </div>
   );
 }
