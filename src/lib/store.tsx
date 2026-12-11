@@ -63,6 +63,8 @@ type StoreValue = {
   createRoom: (input: CreateRoomInput) => { room?: Room; error?: string };
   joinRoom: (roomId: string) => Promise<JoinResult>;
   leaveRoom: (roomId: string) => Promise<void>;
+  removeMember: (roomId: string, memberId: string) => Promise<JoinResult>;
+  deleteRoom: (roomId: string) => Promise<JoinResult>;
   updateRoom: (roomId: string, patch: RoomPatch) => void;
   sendMessage: (roomId: string, text: string) => void;
   addToQueue: (roomId: string, trackId: string, mode: "next" | "last") => void;
@@ -912,15 +914,80 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const leaveRoom = useCallback(
     async (roomId: string): Promise<void> => {
       const user = accountRef.current;
-      if (!user) return;
-      await supabase
+      const room = roomsRef.current[roomId];
+      if (!user || !room) return;
+
+      // Update local state first so the member count reacts immediately.
+      if (room.hostId === user.id) {
+        const next = { ...roomsRef.current };
+        delete next[roomId];
+        persistRooms(next);
+      } else {
+        persistRooms({
+          ...roomsRef.current,
+          [roomId]: {
+            ...room,
+            members: room.members.filter((entry) => entry.id !== user.id)
+          }
+        });
+      }
+
+      if (room.hostId === user.id) {
+        const { error } = await supabase.from("rooms").delete().eq("id", roomId);
+        if (error) console.error("Could not close room", error);
+      } else {
+        const { error } = await supabase
+          .from("room_members")
+          .delete()
+          .eq("room_id", roomId)
+          .eq("user_id", user.id);
+        if (error) console.error("Could not leave room", error);
+      }
+      await loadRooms();
+    },
+    [loadRooms, persistRooms]
+  );
+
+  const removeMember = useCallback(
+    async (roomId: string, memberId: string): Promise<JoinResult> => {
+      const user = accountRef.current;
+      const room = roomsRef.current[roomId];
+      if (!user || !room) return { ok: false, error: "Room no longer exists." };
+      if (room.hostId !== user.id) {
+        return { ok: false, error: "Only the host can remove members." };
+      }
+      if (memberId === user.id) {
+        return { ok: false, error: "The host cannot remove themselves. Leave the room to close it." };
+      }
+      const { error } = await supabase
         .from("room_members")
         .delete()
         .eq("room_id", roomId)
-        .eq("user_id", user.id);
+        .eq("user_id", memberId);
+      if (error) return { ok: false, error: error.message };
       await loadRooms();
+      return { ok: true };
     },
     [loadRooms]
+  );
+
+  const deleteRoom = useCallback(
+    async (roomId: string): Promise<JoinResult> => {
+      const user = accountRef.current;
+      const room = roomsRef.current[roomId];
+      if (!user || !room) return { ok: false, error: "Room no longer exists." };
+      if (room.hostId !== user.id) {
+        return { ok: false, error: "Only the host can delete this room." };
+      }
+      const { error } = await supabase.from("rooms").delete().eq("id", roomId);
+      if (error) return { ok: false, error: error.message };
+      const next = { ...roomsRef.current };
+      delete next[roomId];
+      persistRooms(next);
+      await loadRooms();
+      return { ok: true };
+    },
+    [loadRooms, persistRooms]
   );
 
   const updateRoom = useCallback(
@@ -1071,6 +1138,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     createRoom,
     joinRoom,
     leaveRoom,
+    removeMember,
+    deleteRoom,
     updateRoom,
     sendMessage,
     addToQueue,

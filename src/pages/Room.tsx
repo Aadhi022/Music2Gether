@@ -180,6 +180,8 @@ export default function RoomPage() {
     library,
     joinRoom,
     leaveRoom,
+    removeMember,
+    deleteRoom,
     updateRoom,
     nextTrack,
     prevTrack,
@@ -206,6 +208,7 @@ export default function RoomPage() {
   const [search, setSearch] = useState("");
   const [chatText, setChatText] = useState("");
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [drawer, setDrawer] = useState<"liked" | "playlists" | null>(null);
   const [playlistFor, setPlaylistFor] = useState<Track | null>(null);
   const [activePlaylist, setActivePlaylist] = useState<string | null>(null);
@@ -587,6 +590,25 @@ export default function RoomPage() {
     pushToast(ok ? "Room code copied" : "Copy this code", room.id, ok ? "success" : "info");
   };
 
+  const handleRemoveMember = async (memberId: string, name: string) => {
+    const result = await removeMember(room.id, memberId);
+    if (!result.ok) {
+      pushToast("Could not remove member", result.error ?? "Try again.", "error");
+      return;
+    }
+    pushToast("Member removed", name, "success");
+  };
+
+  const handleDeleteRoom = async () => {
+    const result = await deleteRoom(room.id);
+    if (!result.ok) {
+      pushToast("Could not delete room", result.error ?? "Try again.", "error");
+      return;
+    }
+    setDeleteOpen(false);
+    navigate("/home");
+  };
+
   const openAddToPlaylist = (item: Track) => {
     setPlaylistFor(item);
     setCreating(false);
@@ -669,12 +691,22 @@ export default function RoomPage() {
             {room.members.length} {room.members.length === 1 ? "member" : "members"} listening
           </span>
           <ShareButton room={room} compact />
+          {isHost && (
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={() => setDeleteOpen(true)}
+              title="Delete room"
+            >
+              <Icon name="trash" size={15} /> Delete Room
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-glass-dark btn-sm"
             onClick={() => setLeaveOpen(true)}
           >
-            <Icon name="logout" size={15} /> Leave
+            <Icon name="logout" size={15} /> {isHost ? "Close Room" : "Leave"}
           </button>
         </div>
       </header>
@@ -927,6 +959,47 @@ export default function RoomPage() {
               <span className="drawer-count">{playlists.length}</span>
             </button>
           </div>
+
+          <section className="room-members-section glass">
+            <div className="room-members-section__head">
+              <h3>
+                <Icon name="users" size={16} /> Members
+              </h3>
+              <span>{room.members.length} listening</span>
+            </div>
+            <div className="room-members-list">
+              {membersSorted.map((entry) => (
+                <div className="room-member-item" key={entry.id}>
+                  <Avatar
+                    name={entry.name}
+                    emoji={entry.emoji}
+                    color={entry.color}
+                    size={34}
+                    isHost={entry.isHost}
+                  />
+                  <div className="room-member-item__info">
+                    <strong>{entry.name}</strong>
+                    <span>
+                      @{entry.username}
+                      {entry.isHost && " · Host"}
+                      {entry.isSelf && " · You"}
+                    </span>
+                  </div>
+                  {isHost && entry.id !== account?.id && (
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn--danger"
+                      onClick={() => void handleRemoveMember(entry.id, entry.name)}
+                      aria-label={`Remove ${entry.name}`}
+                      title={`Remove ${entry.name}`}
+                    >
+                      <Icon name="close" size={16} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
 
           <section className="room-panel">
             <div className="room-tabs" role="tablist" aria-label="Room panels">
@@ -1248,7 +1321,7 @@ export default function RoomPage() {
       <Modal
         open={leaveOpen}
         onClose={() => setLeaveOpen(false)}
-        title="Leave Room?"
+        title={isHost ? "Close Room?" : "Leave Room?"}
         size="sm"
         footer={
           <>
@@ -1264,13 +1337,36 @@ export default function RoomPage() {
                 navigate("/home");
               }}
             >
-              Leave Room
+              {isHost ? "Close Room" : "Leave Room"}
             </button>
           </>
         }
       >
         <p className="modal__text">
-          Are you sure you want to leave this room? You'll need the room code to rejoin.
+          {isHost
+            ? "As the host, leaving will permanently close this room for everyone."
+            : "Are you sure you want to leave this room? You'll need the room code to rejoin."}
+        </p>
+      </Modal>
+
+      <Modal
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title="Delete Room?"
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="btn btn-ghost" onClick={() => setDeleteOpen(false)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-danger" onClick={() => void handleDeleteRoom()}>
+              Delete Room
+            </button>
+          </>
+        }
+      >
+        <p className="modal__text">
+          This will permanently close the room for everyone. All members, chat and the queue will be removed.
         </p>
       </Modal>
 
