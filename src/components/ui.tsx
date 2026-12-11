@@ -151,7 +151,7 @@ export function ConnectionPill({
       title={
         live
           ? `Round-trip ${latency} ms between open tabs â€” playback stays in step.`
-          : "Open Music2Gather in a second tab to watch live sync in action."
+          : "Open Music2Gether in a second tab to watch live sync in action."
       }
     >
       <span className="conn__dot" />

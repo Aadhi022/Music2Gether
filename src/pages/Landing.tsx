@@ -6,8 +6,6 @@ import { TESTIMONIALS, TRACK_MAP } from "../lib/data";
 import { useStore } from "../lib/store";
 import { useScrollReveal } from "../lib/utils";
 
-const APP_STORE = "https://apps.apple.com/in/app/groic-listen-music-togther/id6449265626";
-
 const STATS = [
   { value: "1.6M+", label: "Monthly Active Users", icon: "users" as const },
   { value: "500K+", label: "Total Downloads", icon: "download" as const },
@@ -215,19 +213,9 @@ export default function Landing() {
               <span className="final-cta__glow" aria-hidden="true" />
               <h2>Join Our Music Community</h2>
               <p>
-                The mobile app is available now. Download Music2Gether and start a room with the
-                people you want to listen with.
+                Join a room, share a link and listen together with the people you want to
+                listen with.
               </p>
-              <div className="final-cta__actions">
-                <a
-                  className="btn btn-primary btn-lg"
-                  href={APP_STORE}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                >
-                  <Icon name="download" size={17} /> Download on the App Store
-                </a>
-              </div>
               <div className="final-cta__foot">
                 <span>The mobile app is available now</span>
                 <span>iOS and Android</span>
