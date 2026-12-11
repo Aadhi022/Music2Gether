@@ -7,7 +7,6 @@ import { useStore } from "../lib/store";
 import { useScrollReveal } from "../lib/utils";
 
 const APP_STORE = "https://apps.apple.com/in/app/groic-listen-music-togther/id6449265626";
-const PLAY_STORE = "https://play.google.com/store/apps/details?id=com.pscube.groic";
 
 const STATS = [
   { value: "1.6M+", label: "Monthly Active Users", icon: "users" as const },
@@ -157,7 +156,7 @@ export default function Landing() {
                 <p className="eyebrow">About us</p>
                 <h2 className="section-head__title">Why Listen Alone?</h2>
                 <p className="section-head__sub">
-                  Music is better when it is shared. Groic turns listening into something
+                  Music is better when it is shared. Music2Gether turns listening into something
                   you do together, even when you are miles apart.
                 </p>
               </div>
@@ -216,20 +215,12 @@ export default function Landing() {
               <span className="final-cta__glow" aria-hidden="true" />
               <h2>Join Our Music Community</h2>
               <p>
-                The mobile app is available now. Download Groic and start a room with the
+                The mobile app is available now. Download Music2Gether and start a room with the
                 people you want to listen with.
               </p>
               <div className="final-cta__actions">
                 <a
                   className="btn btn-primary btn-lg"
-                  href={PLAY_STORE}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                >
-                  <Icon name="google" size={17} /> Get it on Google Play
-                </a>
-                <a
-                  className="btn btn-glass btn-lg"
                   href={APP_STORE}
                   target="_blank"
                   rel="noreferrer noopener"

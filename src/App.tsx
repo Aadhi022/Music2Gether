@@ -24,12 +24,12 @@ function RequireAuth({ children }: { children: ReactNode }) {
 }
 
 const TITLES: Record<string, string> = {
-  "/": "Groic - Listen Music Together",
-  "/home": "Home - Groic",
-  "/login": "Login - Groic",
-  "/privacy-policy": "Privacy Policy - Groic",
-  "/terms-conditions": "Terms & Conditions - Groic",
-  "/terms-of-use": "Terms of Use - Groic"
+  "/": "Music2Gether - Listen Music Together",
+  "/home": "Home - Music2Gether",
+  "/login": "Login - Music2Gether",
+  "/privacy-policy": "Privacy Policy - Music2Gether",
+  "/terms-conditions": "Terms & Conditions - Music2Gether",
+  "/terms-of-use": "Terms of Use - Music2Gether"
 };
 
 function RouteEffects() {
@@ -48,7 +48,7 @@ function RouteEffects() {
   useEffect(() => {
     document.title =
       TITLES[location.pathname] ??
-      (location.pathname.startsWith("/room/") ? "Room - Groic" : "Groic");
+      (location.pathname.startsWith("/room/") ? "Room - Music2Gether" : "Music2Gether");
   }, [location.pathname]);
 
   return null;

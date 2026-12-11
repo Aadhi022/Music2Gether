@@ -1,4 +1,4 @@
--- Groic / Music2Gather Supabase schema
+-- Music2Gether Supabase schema
 -- Run this in Supabase SQL Editor (New query), then click Run.
 
 create extension if not exists pgcrypto;

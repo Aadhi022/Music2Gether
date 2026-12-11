@@ -40,14 +40,14 @@ export function Logo({
   tone?: "default" | "light";
 }) {
   return (
-    <Link to={to} className={cn("logo", `logo--${size}`, tone === "light" && "logo--light")} aria-label="Groic home">
+    <Link to={to} className={cn("logo", `logo--${size}`, tone === "light" && "logo--light")} aria-label="Music2Gether home">
       <span className="logo__mark" aria-hidden="true">
         <span />
         <span />
         <span />
         <span />
       </span>
-      <span className="logo__word">Groic</span>
+      <span className="logo__word">Music2Gether</span>
     </Link>
   );
 }

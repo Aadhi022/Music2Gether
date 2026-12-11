@@ -570,7 +570,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const channel = supabase
-      .channel("groic-rooms")
+      .channel("music2gether-rooms")
       .on("postgres_changes", { event: "*", schema: "public", table: "rooms" }, () =>
         loadRoomsRef.current()
       )
@@ -598,7 +598,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // Instant playback events, independent of database change publication.
   useEffect(() => {
     const channel = supabase
-      .channel("groic-playback")
+      .channel("music2gether-playback")
       .on("broadcast", { event: "playback" }, ({ payload }) => {
         const data = payload as {
           roomId: string;

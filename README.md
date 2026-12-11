@@ -1,6 +1,6 @@
-# Groic (Music2Gather demo)
+# Music2Gether
 
-A Groic-style shared listening web app.
+A shared listening web app.
 
 ## Run
 

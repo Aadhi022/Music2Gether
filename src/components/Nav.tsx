@@ -75,7 +75,7 @@ export function MarketingNav() {
             </a>
           ))}
           <Link to={account ? "/home" : "/login"} className="btn btn-primary btn-sm mnav__cta">
-            Try Groic Now
+            Try Music2Gether Now
           </Link>
         </nav>
         <button
@@ -97,7 +97,7 @@ export function MarketingNav() {
             </a>
           ))}
           <Link to={account ? "/home" : "/login"} onClick={() => setOpen(false)}>
-            Try Groic Now
+            Try Music2Gether Now
             <Icon name="arrowRight" size={15} />
           </Link>
         </div>

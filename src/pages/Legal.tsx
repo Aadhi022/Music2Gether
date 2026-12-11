@@ -18,7 +18,7 @@ const CONTENT: Record<
     kicker: "Privacy policy",
     title: "Your music is yours. Your data should be too.",
     intro:
-      "Groic is built for listening together. This policy explains what the app stores, where it lives, and what never leaves your browser.",
+      "Music2Gether is built for listening together. This policy explains what the app stores, where it lives, and what never leaves your browser.",
     sections: [
       {
         h: "What we store",
@@ -42,7 +42,7 @@ const CONTENT: Record<
       },
       {
         h: "Contact",
-        p: "Questions about this build or its data handling can be sent to hello@groic.in. This is a demo policy, not legal advice, and no production service is being operated."
+        p: "Questions about this build or its data handling can be sent to hello@music2gether.app. This is a demo policy, not legal advice, and no production service is being operated."
       }
     ]
   },
@@ -50,11 +50,11 @@ const CONTENT: Record<
     kicker: "Terms & conditions",
     title: "A friendly agreement for a shared listening room.",
     intro:
-      "By using Groic you agree to use it kindly, understand that it is a local prototype, and accept that rooms exist only in your browser. Here's the fuller version.",
+      "By using Music2Gether you agree to use it kindly, understand that it is a local prototype, and accept that rooms exist only in your browser. Here's the fuller version.",
     sections: [
       {
         h: "The service",
-        p: "Groic is a shared listening experience. This build is provided as-is, without uptime guarantees, and may change or reset without notice. Rooms and accounts are local to your browser."
+        p: "Music2Gether is a shared listening experience. This build is provided as-is, without uptime guarantees, and may change or reset without notice. Rooms and accounts are local to your browser."
       },
       {
         h: "Your account",
@@ -82,7 +82,7 @@ const CONTENT: Record<
     kicker: "Terms of use",
     title: "How to be a good person in a shared room.",
     intro:
-      "Shared listening works best when everyone gets a turn. These are the practical house rules for using Groic's rooms, queue and chat.",
+      "Shared listening works best when everyone gets a turn. These are the practical house rules for using Music2Gether's rooms, queue and chat.",
     sections: [
       {
         h: "Respect the room",
