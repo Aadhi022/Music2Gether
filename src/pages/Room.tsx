@@ -758,7 +758,7 @@ export default function RoomPage() {
         </div>
       </header>
 
-      <main className="container room-layout room-layout--single">
+      <main className="container room-layout">
         <div className="room-main">
           <section className="player">
             <div className="player__bar-top">
@@ -1047,6 +1047,7 @@ export default function RoomPage() {
               ))}
             </div>
           </section>
+        </div>
 
           <section className="room-panel">
             <div className="room-tabs" role="tablist" aria-label="Room panels">
@@ -1327,7 +1328,6 @@ export default function RoomPage() {
               )}
             </div>
           </section>
-        </div>
       </main>
 
       <footer className="room-footer container">

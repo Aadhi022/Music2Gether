@@ -179,9 +179,7 @@ export default function Home() {
   return (
     <div className="app-frame">
       <Aurora />
-      <div className="container">
-        <HomeHeader />
-      </div>
+      <HomeHeader />
 
       <main className="container app-main">
         <section className="home-link glass">

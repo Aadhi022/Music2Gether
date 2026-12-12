@@ -150,7 +150,7 @@ export function ConnectionPill({
       className={cn("conn", live ? "is-live" : "is-idle", compact && "conn--compact")}
       title={
         live
-          ? `Round-trip ${latency} ms between open tabs â€” playback stays in step.`
+          ? `Round-trip ${latency} ms between open tabs — playback stays in step.`
           : "Open Music2Gether in a second tab to watch live sync in action."
       }
     >
@@ -441,7 +441,7 @@ export function RoomCardSkeleton() {
 
 export function Duration({ src }: { src: string }) {
   const seconds = useTrackDuration(src);
-  return <span className="duration">{seconds ? formatTime(seconds) : "â€”:â€”"}</span>;
+  return <span className="duration">{seconds ? formatTime(seconds) : "—:—"}</span>;
 }
 
 export function TrackRow({
@@ -492,7 +492,7 @@ export function TrackRow({
         <TrackArt track={track} size={compact ? 38 : 46} playing={playing} className="track-row__art" rounded={12} />
         <span className="track-row__info">
           <span className="track-row__title">{track.title}</span>
-          <span className="track-row__sub">{subtitle ?? `${track.artist} Â· ${track.genres[0]}`}</span>
+          <span className="track-row__sub">{subtitle ?? `${track.artist} · ${track.genres[0]}`}</span>
         </span>
       </div>
       <span className="track-row__meta">

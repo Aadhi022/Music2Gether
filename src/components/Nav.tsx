@@ -22,7 +22,11 @@ export function HomeHeader() {
   return (
     <header className="home-top">
       <div className="container home-top__inner">
-        <h1 className="home-top__greeting">{greetingLabel()}</h1>
+        <div className="home-top__left">
+          <Logo to="/home" size="sm" />
+          <span className="home-top__divider" aria-hidden="true" />
+          <h1 className="home-top__greeting">{greetingLabel()}</h1>
+        </div>
         <div className="home-top__menu" ref={menuRef}>
           <button
             type="button"
